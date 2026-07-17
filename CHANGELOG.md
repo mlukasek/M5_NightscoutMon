@@ -3,6 +3,52 @@
 ## Revisions
 
 
+### 16 July 2026 (unique per-device name)
+
+* The device name (`deviceName`, previously always the fixed `M5NS`) now defaults to a per-device `M5NS-XXXX`, where `XXXX` is derived from the last two bytes of the device's ESP32 eFuse MAC address. This makes the mDNS name (`m5ns-xxxx.local`), SoftAP SSID, Wi-Fi join QR code, and DHCP hostname unique, so `<name>.local` no longer ambiguously resolves to whichever of several devices on the same network answers first. A `device_name` that is empty, or still the legacy fixed `M5NS`/`m5ns`, is treated as unset and replaced by the derived default; a name you've customized in the config UI or `M5NS.INI` is left untouched. The Android M5StackLoader app derives the identical name independently from the same eFuse bytes and writes it into the device's NVS during flashing, so even a device with older firmware picks up its unique name once reflashed with a current app build.
+* Also sets the DHCP client hostname (`WiFi.setHostname`) to match, so the device shows up under its unique name in the router's client list too - previously the DHCP hostname was left at the ESP32 core's generic default.
+
+### 17 July 2026 (Dexcom Share data source)
+
+* Added Dexcom Share ("Follow") as an alternative glucose data source, selectable via the new `data_source` setting (0 = Nightscout, 1 = Dexcom Share). Only one source is active at a time. New config: `dexcom_user`, `dexcom_pass`, `dexcom_server` (US/outside US/Japan), settable via `M5NS.INI`, NVS flash, or the web config UI (new "Data source" section on the status page). Fetch logic lives in the new `M5NSDexcom.cpp`/`.h`, dispatched from a new `readDataSource()` alongside the existing `readNightscout()`. TLS uses `WiFiClientSecure::setInsecure()`, matching the existing OTA/non-Heroku pattern. Architecture reserves `data_source = 2` for a future LibreLinkUp (LibreView) source.
+
+### 12 July 2026 (web config page rework, on-device OTA button)
+
+* Reworked the web config page: settings are now grouped into collapsible sections instead of one long flat list, Yes/No settings are tap-to-toggle switches, two-value settings are side-by-side buttons, and only the section you just changed stays expanded (previously every change collapsed the whole page back to the top).
+* The firmware version/update check no longer runs on every page load (it used to block the whole page on a GitHub fetch); it's now a separate "Check for update" link.
+* Disabling the internal web server now shows a confirmation first, since doing so from the page removes the page itself. The change also can't actually be applied that way any more (the page becomes unreachable before the Save button can be clicked, so a restart reverts it) - the confirmation explains this and points to setting `disable_web_server = 1` in `M5NS.INI` instead. Separately, bootstrap/setup mode now always serves the config page regardless of this setting, fixing setup mode being silently unreachable for anyone who did set it in the INI.
+* The Error Log and web config QR pages no longer show the `L: ... B: ...` loop/basal status row - it isn't relevant on either page.
+* The web config QR page now checks GitHub for a newer firmware release when opened and shows **UPDATE** on the bottom row if one exists; the middle button (snooze everywhere else) installs it directly from the device when on this page, no browser required.
+* WiFi networks entered during SoftAP setup are now saved to the SD card and flash immediately on Apply, instead of waiting for a separate trip to "Save configuration to M5NS.INI". Losing an entered network previously meant restarting into an endless re-bootstrap loop (a fresh random SoftAP password every reboot, with no way back to what was just typed) - now the credentials are safely on disk before the confirmation page is even sent, and the page tells you plainly that a restart is what's needed next. The WiFi network scan on the edit page also no longer runs on every settings edit, only when actually editing WiFi networks - it forces a temporary AP+STA mode switch that can knock the phone off the SoftAP mid-scan.
+
+### 12 July 2026 (QR code pairing + web config page)
+
+* Added a QR code to the SoftAP setup screen so a phone can join the device's Wi-Fi with one tap instead of typing the generated passphrase (`WIFI:S:...;T:WPA;P:...;;` format, recognized natively by iOS/Android camera apps).
+* Added a new display page (page 4, cycled with the right button) showing a QR code encoding the device's local IP address, so the web config page can be opened from a phone camera without typing an address or relying on `<name>.local` (which is ambiguous with multiple devices on the same network). Falls back to a status message if Wi-Fi is down or the web server is disabled.
+* Also hardened `Scripts/build.ps1`: each build target now uses its own arduino-cli build-cache folder (previously all three shared one folder derived from the sketch path, so concurrent builds of different targets corrupted each other's object files) and added a `-Clean` switch to force a fresh build. A full `-Target All` build is now treated as a release and auto-bumps the `YYYYMMDDnn` firmware version (same-day sequence, or a new day starts at `01`) before compiling, so publishing an OTA update no longer requires a manual version edit.
+
+### 11 July 2026 (remove Sugarmate integration)
+
+* Removed the obsolete Sugarmate follower workaround (`is_Sugarmate` detection/parsing path, used historically for Dexcom via `sugarmate.io` JSON URLs). Only the native Nightscout API path remains; behavior for Nightscout users is unchanged.
+
+### 11 July 2026 (font size fix)
+
+* Fixed all on-screen text rendering tiny after the M5Unified migration. Every `drawString`/`drawNumber` call passed `GFXFF` (=1) as the trailing font-number argument. Under the old M5Stack/TFT_eSPI library this meant "use the free font set by `setFreeFont`", but M5GFX interprets the integer as a built-in font index, overriding the free font with its small `Font1`. Dropped the `, GFXFF` argument from all 59 calls so the current free font (and its `setTextSize` scaling) is honored again.
+* Bumped the displayed firmware version (Info page) to `2026071101`.
+* Fixed the bottom info row (`L: ... B: ...`, `Snooze`, `LOOP`/`ERR`, sensor info) overlapping the button area. M5GFX positions free-font text lower than the old TFT_eSPI (it reserves the full-font ascent+descender), so `TL_DATUM` at y=220 pushed the baseline past the 240 px screen edge. The row is now bottom-anchored (`BL_DATUM`, y=240) so it stays on screen.
+* Fixed the large BG value on the big-number screen (page 2) sitting too high. `MC_DATUM` centres M5GFX's full font cell (ascent + descender), but the value is digits only, so the glyphs floated up. The draw anchor is now shifted down by descender×textSize/2 (FSSB24 → y=144, FSSB18 → y=136) to visually centre the digits again.
+
+### 10 July 2026 (build scripts)
+
+* Added `Scripts/build.ps1` + `Scripts/build.bat` to compile the **minimum firmware set** for the whole lineup into `Binaries/`. Three groups, split by chip + flash: **Basic_4MB** (old 4 MB Basic, `min_spiffs`), **ESP32_16MB** (Basic 16 MB, Fire and all Core2 — `default` 16 MB layout, PSRAM off), and **CoreS3** (ESP32-S3). The 16 MB boards now get 6.25 MiB OTA slots, so the app can grow and still update over-the-air without a repartition/USB reflash. See `Scripts/README.md`.
+
+### 10 July 2026
+
+* Migrated to the **M5Unified** library. One board-agnostic firmware now builds for the whole current 16 MB lineup: **M5Stack Basic v2.7, Fire v2.7, Core2 v1.1 and CoreS3 (ESP32-S3)**. All the `#ifdef ARDUINO_M5STACK_Core2` conditionals are gone; the board is auto-detected at runtime.
+* Sound now goes through `M5.Speaker` (DAC on Basic/Fire, I2S on Core2/CoreS3) instead of the old hand-rolled DAC/I2S code. Brightness, buttons/touch and battery all use the unified `M5.Display` / `M5.BtnA-C` / `M5.Power` APIs.
+* Vibration motor, RGB LED strip and Micro Dot pHAT are now governed by `M5NS.INI` on every board (no longer force-disabled on Core2).
+* Build note: the classic Basic (`m5stack-core-esp32`) needs the `Minimal SPIFFS` partition scheme; the other boards fit the default partition.
+
 ### 2 October 2022
 
 * Updates for Railway (longer token, accept "trend" in addition to "direction", response count limited to 10).  

@@ -1,17 +1,17 @@
 #ifndef _M5NSCONFIG_H
 #define _M5NSCONFIG_H
 
-#ifdef ARDUINO_M5STACK_Core2
-  #include <M5Core2.h>
-#else
-  #include <M5Stack.h>
-#endif
+#include <M5Unified.h>
 
 #include "IniFile.h"
 
 struct tConfig {
   char url[128];
   char token[64]; // security token
+  int data_source = 0; // 0 = Nightscout (default), 1 = Dexcom Share, 2 = LibreLinkUp (reserved, not yet implemented)
+  char dexcom_user[64];
+  char dexcom_pass[64]; // stored in plain text, same as token/wlanpass
+  int dexcom_server = 0; // 0 = US (share1.dexcom.com), 1 = outside US (shareous1.dexcom.com), 2 = Japan (share.dexcom.jp)
   char bootPic[64];
   char userName[32];
   char deviceName[32];
@@ -74,8 +74,7 @@ struct NSinfo {
   float sensSgvMgDl = 0;
   float sensSgv = 0;
   float last10sgv[10];
-  bool is_xDrip = 0;  
-  bool is_Sugarmate = 0;  
+  bool is_xDrip = 0;
   int arrowAngle = 180;
   float iob = 0;
   char iob_display[16];
@@ -103,5 +102,6 @@ struct NSinfo {
 void readConfigFromFlash(tConfig *cfg);
 void saveConfigToFlash(tConfig *cfg);
 void readConfiguration(const char *iniFilename, tConfig *cfg);
+void applyDefaultDeviceName(tConfig *cfg);
 
 #endif

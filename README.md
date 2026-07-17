@@ -8,7 +8,7 @@
 ###### This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 ###### This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more details.
 ###### You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>. 
-###### This software uses some 3rd party libraries:<br/>IniFile by Steve Marple (GNU LGPL v2.1)<br/>ArduinoJson by Benoit BLANCHON (MIT License)<br/>IoT Icon Set by Artur Funk (GPL v3)<br/>DHT12 by Bobadas (Public domain)<br/><br/>Additions to the code:<br/>Peter Leimbach (Nightscout token)<br/>Patrick Sonnerat (Dexcom Sugarmate connection)<br/>Sulka Haro (Nightscout API queries help)<br/>Dominik Dzienia _(Refactoring, migration to Platform.IO)_
+###### This software uses some 3rd party libraries:<br/>IniFile by Steve Marple (GNU LGPL v2.1)<br/>ArduinoJson by Benoit BLANCHON (MIT License)<br/>IoT Icon Set by Artur Funk (GPL v3)<br/>DHT12 by Bobadas (Public domain)<br/><br/>Additions to the code:<br/>Peter Leimbach (Nightscout token)<br/>Sulka Haro (Nightscout API queries help)<br/>Dominik Dzienia _(Refactoring, migration to Platform.IO)_<br/></br>Patrick Sonnerat and Claude (M5Unified and QR codes)<br/>The Dexcom Share ("Follow") data source (`M5NSDexcom.cpp`/`.h`) was adapted from the Dexcom Share protocol implementation in [ktomy/nightscout-clock](https://github.com/ktomy/nightscout-clock) (`BGSourceDexcom`), which is licensed under the [GNU LGPL v2.1](https://github.com/ktomy/nightscout-clock/blob/main/LICENSE).
 
 ### Contents
 [What is this good for?](#m5stack-nightscout-monitor-1)  
@@ -19,6 +19,7 @@
 [Buttons](#buttons)  
 [Battery](#battery)  
 [Installation and support](#installation-and-support)  
+[Firmware updates (OTA)](#firmware-updates-ota)  
 [Donations - support the project](#donations) :+1:
 
 
@@ -32,7 +33,7 @@ We use Abbott Freestyle Libre, together with MiaoMiao transmitter. It transmits 
 
 Some people were asking for the software. I am not a professional programmer, I am a hardware engineer, but I work more with tables, numbers and e-mails recent years, so I was a little bit shy about the code. As there is quite a lot of people interested in something that shows current values and makes alarms during nights, I decided to release the code as an Open Source.
 
-If you know what to do with it, just download the code, modify it any way it suits you and use it in M5Stack. If you do not know how to handle the source code, just find someone who can. It is easy, just open it in Arduino IDE, download M5Stack libraries, Arduino JSON library and build it to your M5Stack. M5Stack is in more versions, the Core is just enough. The code does not use any features of the higher models. The official M5Stack store is here https://m5stack.com/products/basic-core-iot-development-kit. The current price is about 27.95 USD (9 February 2020). You can also buy it on Aliexpress https://www.aliexpress.com/item/M5Stack-Official-Stock-Offer-ESP32-Basic-Core-Development-Kit-Extensible-Micro-Control-Wifi-BLE-IoT-Prototype/32837164440.html or elsewhere.
+If you know what to do with it, just download the code, modify it any way it suits you and use it in M5Stack. If you do not know how to handle the source code, just find someone who can. It is easy, just open it in Arduino IDE, install the **M5Unified**, **ArduinoJson** and **Adafruit NeoPixel** libraries and build it to your M5Stack. The firmware uses the M5Unified library and auto-detects the board, so a single build supports the whole current 16&nbsp;MB lineup: **M5Stack Basic v2.7, Fire v2.7, Core2 v1.1 and CoreS3 (ESP32-S3)**. When building for the classic Basic (`M5Stack-Core-ESP32`) select the **Minimal SPIFFS** partition scheme so the firmware fits while keeping OTA updates; the other boards work with the default partition. The official M5Stack store is here https://m5stack.com/products/basic-core-iot-development-kit. The current price is about 27.95 USD (9 February 2020). You can also buy it on Aliexpress https://www.aliexpress.com/item/M5Stack-Official-Stock-Offer-ESP32-Basic-Core-Development-Kit-Extensible-Micro-Control-Wifi-BLE-IoT-Prototype/32837164440.html or elsewhere.
 
 **You will need a microSD card.** It has to be formatted to FAT32 format and you have to put at least M5NS.INI file with configuration to the root of the microSD card. It is a good idea to put M5_NightscoutMon.jpg files to the SD card root too. You can replace M5_NightscoutMon.jpg with any 320x240 pixels picture if you want to customize your experience.
 
@@ -44,13 +45,22 @@ If you know what to do with it, just download the code, modify it any way it sui
 ```ini
 [config]
 
-nightscout = yoursite.herokuapp.com ; use your Nightscout site URL
+data_source = 0                     ; glucose data source: 0 = Nightscout (default), 1 = Dexcom Share, 2 = LibreLinkUp (not yet supported)
+nightscout = yournightscoutsite.com ; use your Nightscout site URL (any host - Fly.io, Render, Azure, self-hosted, etc.)
 token = security token              ; token for access secured Nightscout site, 
                                     ; if public Nightscout site is used, delete token line and do not use it
+dexcom_user = your_dexcom_account   ; Dexcom Share account name, only used when data_source = 1
+dexcom_pass = your_dexcom_password  ; Dexcom Share password, stored in plain text like token/wifi passwords above
+                                    ; use the SHARING account, not a follower account
+dexcom_server = 0                   ; Dexcom server region: 0 = US, 1 = outside US, 2 = Japan
 bootpic = /M5_NightscoutMon.jpg     ; boot picture
 name = YourName                     ; display name
-device_name = M5NS                  ; device name for mDNS, that can be used to  access the device from local
-                                    ; intranet, use .local domain, eg. m5ns.local
+device_name = M5NS                  ; device name for mDNS, that can be used to access the device from local
+                                    ; intranet, use .local domain. Can be omitted or left as the default M5NS:
+                                    ; the device then picks its own name unique to it, M5NS-XXXX (XXXX derived
+                                    ; from its MAC address), eg. m5ns-a1b2.local - this way several devices on
+                                    ; the same network never collide on the same .local address. Set this key
+                                    ; to anything else to pick your own fixed name instead.
 disable_web_server = 0              ; To disable internal Web server enter 'disable_web_server = 1'
 time_zone = 3600                    ; the time zone where you live in seconds (3600 is GMT+1, Prague)
 dst = 3600                          ; your daylight saving time offset (3600s is +1 hour)
@@ -132,7 +142,7 @@ pass = pass2
 
 ### Display
 
-There are currently 3 display pages, that can be changed by a short press of the right button. The button does not work when the device communicated with Nightscout (small blue WiFi icon is displayed).
+There are currently 5 display pages, that can be changed by a short press of the right button. The button does not work when the device communicated with Nightscout (small blue WiFi icon is displayed).
 
 **Page 0 - default page**  
 What you see on the display is a matter of your M5NS.INI and Nightscout configuration. By default you will see current time, date and user name from config file in upper left corner. You will see IOB (Insulin On Board) an COB (Carbs On Board) values below the name. Right from the IOB/COB value is current BG delta (difference from the last reading, trend where the BG is going). Box with time difference from last valid data from Nighscout is displayed in upper right corner. Delay of 5 mins is OK and the box has grey color, 5-15 mins is warning and the box will have white background, more than 15 mins without a valid data is error and the box background will be red. There is also possibility to set sound warning on data delay in M5NS.INI.
@@ -157,6 +167,11 @@ Bottom info line is the same as on page 0.
 
 **Error Log page**
 Displays last 10 record errors and total number of errors record since last restart. Occasional communication errors, such as "timeout" or "connection refused" are normal and happen sometimes due to WiFi and internet connection and Nightscout site status. If you have a lot of errors every few minutes, consider to move your M5Stack to a different place or extend WiFi signal.  
+
+**Web config QR code page**
+Shows a QR code encoding the device's local IP address (`http://a.b.c.d`). Scan it with a phone camera to open the device's web configuration page directly, without needing to type in an address or rely on `<name>.local` (which doesn't work reliably if several M5NS devices are on the same network). If WiFi is disconnected or the internal web server is disabled in M5NS.INI, the page shows a message instead of the QR code. On entry the device checks GitHub for a newer firmware release; if one is available, the bottom row shows **UPDATE** and the middle button installs it directly from the device, with no browser needed.
+
+Neither the Error Log page nor this page show the loop/basal status row (`L: ... B: ...`) that appears on the other pages - it isn't relevant here, and on this page the middle button has a different job.
 <br/>
 
 ### Buttons
@@ -164,6 +179,8 @@ Displays last 10 record errors and total number of errors record since last rest
 The **left button** changes the backlight in the 3 steps defined in M5NS.INI file.
 
 The **middle button** snoozes M5Stack for defined time to prevent alarm or warning sound. You can "snooze" it even before the alarm is activated. Snooze active is indicated by red clock icon in status icon area. You can press "snooze" more times to make snooze time longer. It cycles 1x - 2x - 3x - 4x - OFF and again. You have 2s to press button again, otherwise it starts from 1x. The "snooze" function is distributed to all devices in your local network with the same Nightscout user (Nightscout URL).
+
+On the **web config QR code page** only, the middle button does not snooze - it installs a firmware update if one is shown as available (see above), and does nothing otherwise. It goes back to snoozing as soon as you switch to any other page.
 
 Short press of the **right button** switches display pages. Long press (4 seconds) puts M5Stack to the sleep as it is a little bit tricky to double click standard red power button.  
 <br/>
@@ -198,27 +215,20 @@ Another easier possibility is to download latest [M5Burner release](https://gith
 
 There is a Facebook group [M5STACK NIGHTSCOUT](https://www.facebook.com/groups/606295776549008/) where you can get support and installation guides in several languages prepared by members of the M5Stack Nightscout community. Please check the [Files section](https://www.facebook.com/groups/606295776549008/files/) first and search the group before asking questions. A lot of questions have been answered already. Big thanks to Patrick Sonnerat, Didier Frétigné, Peter Leimbach and more...
 
-### VSCode & Platform.IO Development
+### Firmware updates (OTA)
 
-* You can use VSCode & Platform.IO besides Arduino IDE for development.
-* For development use free [Visual Studio Code](https://code.visualstudio.com/)
-* Install Platform.IO addon in VSCode:
-  * open `Extensions` from left sidebar
-  * search for `Platform.IO` in extension search bar
-  * click green `Install` button and wait till it is installed
-* Unpack the M5_NightscoutMon_PlatformIO.zip to PlatformIO projects folder.
-* Copy the latest sources from GitHub root to PlatformIO project src folder (overwrite) and rename M5_NightscoutMon.ino to M5_NightscoutMon.cpp (the .zip dows not have to be updated to the latest version).
-* You can open project directly from VSCode `File -> Open folder...` menu, or from `PIO Home` with `Open project` button.
-* Project is already configured for Platform.IO & VSCode. During build it will download and configure all dependencies.
-* To **build** project press `PlatformIO: Build` button (it is white check mark icon `âś“` on the blue bottom toolbar)
-* To **upload** your project to the m5stack board:
-  * Connect your board via USB-C cable to your Laptop/PC
-  * press `PlatformIO: Upload` button (it is white right arrow icon `â†’` on the blue bottom toolbar)
+Once your M5Stack is set up and connected to Wi-Fi, you don't need a computer to keep it up to date. Open the device's web page (see [Setup](https://github.com/psonnera/M5_NightscoutMon/wiki/Setup#update-your-firmware) in the wiki) and, if a newer version is available, a **click to update** link appears. Click it and the device downloads and flashes the new firmware itself, then reboots.
+
+Firmware is served directly from this GitHub repository — the [`Binaries/`](Binaries) folder on `master` — over HTTPS; there is no separate update server. The device automatically requests the binary matching its own board (`Basic_4MB`, `ESP32_16MB` or `CoreS3`, see [`Scripts/README.md`](Scripts/README.md#the-three-firmwares)), so a Basic, Fire, Core2 or CoreS3 all get the correct image without any manual selection.
+
+If you maintain your own fork, see [`Scripts/README.md`](Scripts/README.md#publishing-an-ota-update) for how to build and publish updates for it.
 
 ### Donations
 
-If you find my project useful, I will appreciate if you donate me few bucks for further development or buy me a glass of beer or wine :wine_glass:.
+Donations support the project's original author and maintainer, **Martin Lukasek**. If you find this project useful, he will appreciate if you donate him few bucks for further development or buy him a glass of beer or wine :wine_glass:.
 
 https://paypal.me/8bity
 
-I also collect and repair vintage [8-bit computers](http://www.8bity.cz/), so if you have some really old computer, I could give it a new home and care :smile:. Thank you!
+He also collects and repairs vintage [8-bit computers](http://www.8bity.cz/), so if you have some really old computer, he could give it a new home and care :smile:. Thank you!
+
+Don't forget you can also donate to the [Nightscout Foundation](https://www.nightscoutfoundation.org/donate).
